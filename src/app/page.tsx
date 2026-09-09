@@ -1,5 +1,7 @@
+import { redirect } from "next/navigation";
 import { CalculatorApp } from "../components/calculator-app";
 import { AccessStatusPanel, AuthPanel, SupabaseSetupPanel, UserBar } from "../components/auth-panel";
+import { AuthRecoveryRedirect } from "../components/auth-recovery-redirect";
 import { canUseCalculator, getCurrentProfile, isApprovedAdmin } from "../lib/auth/session";
 import { applyCommercialSettings, parseCommercialSettings } from "../lib/commercial-settings";
 import { hydrateCalculatorSettings, isCalculationSnapshot, type CalculatorWorkspace, type LoadedCalculation, type SavedCalculationRecord, type SellerRecord } from "../lib/saved-calculations";
@@ -12,11 +14,34 @@ import type { CalculatorSettings, TariffData } from "../lib/types";
 export const dynamic = "force-dynamic";
 
 type HomeProps = {
-  searchParams?: Promise<{ auth?: string; owner?: string; seller?: string; calculation?: string; workspace?: string }>;
+  searchParams?: Promise<{
+    auth?: string;
+    owner?: string;
+    seller?: string;
+    calculation?: string;
+    workspace?: string;
+    code?: string;
+    token_hash?: string;
+    type?: string;
+    error?: string;
+    error_code?: string;
+  }>;
 };
 
 export default async function Home({ searchParams }: HomeProps) {
   const params = searchParams ? await searchParams : {};
+
+  if (params.code) {
+    redirect(`/auth/callback?code=${encodeURIComponent(params.code)}`);
+  }
+
+  if (params.token_hash && params.type === "recovery") {
+    redirect(`/auth/confirm?token_hash=${encodeURIComponent(params.token_hash)}&type=recovery`);
+  }
+
+  if (params.error || params.error_code) {
+    redirect("/account/update-password?status=link_invalid");
+  }
 
   if (!isSupabaseConfigured()) {
     return <SupabaseSetupPanel />;
@@ -25,7 +50,12 @@ export default async function Home({ searchParams }: HomeProps) {
   const { supabase, profile } = await getCurrentProfile();
 
   if (!profile) {
-    return <AuthPanel message={params.auth} />;
+    return (
+      <>
+        <AuthRecoveryRedirect />
+        <AuthPanel message={params.auth} />
+      </>
+    );
   }
 
   if (!canUseCalculator(profile)) {

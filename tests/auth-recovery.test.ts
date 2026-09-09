@@ -23,6 +23,24 @@ test("password recovery callback exchanges the code for a session", () => {
   assert.match(confirmation, /verifyOtp\(\{ token_hash: tokenHash, type: "recovery" \}\)/);
 });
 
+test("root page forwards recovery parameters instead of rendering the login form", () => {
+  const page = readSource("src/app/page.tsx");
+
+  assert.match(page, /if \(params\.code\)/);
+  assert.match(page, /redirect\(`\/auth\/callback\?code=/);
+  assert.match(page, /params\.token_hash && params\.type === "recovery"/);
+  assert.match(page, /redirect\(`\/auth\/confirm\?token_hash=/);
+});
+
+test("root login handles recovery sessions returned in the URL fragment", () => {
+  const recoveryRedirect = readSource("src/components/auth-recovery-redirect.tsx");
+
+  assert.match(recoveryRedirect, /window\.location\.hash/);
+  assert.match(recoveryRedirect, /params\.get\("type"\) === "recovery"/);
+  assert.match(recoveryRedirect, /supabase\.auth\.setSession/);
+  assert.match(recoveryRedirect, /"\/account\/update-password"/);
+});
+
 test("new password is set only for an authenticated recovery session", () => {
   const actions = readSource("src/app/auth/actions.ts");
 

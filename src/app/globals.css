@@ -265,6 +265,24 @@ select:disabled {
   animation: auth-button-spin 700ms linear infinite;
 }
 
+.auth-recovery-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: #f6f8fa;
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.auth-recovery-overlay .auth-button-spinner {
+  border-color: rgba(15, 118, 110, 0.24);
+  border-top-color: var(--accent);
+}
+
 @keyframes auth-button-spin {
   to {
     transform: rotate(360deg);
