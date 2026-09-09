@@ -1,6 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { headers } from "next/headers";
 import { createClient } from "../../lib/supabase/server";
 import { getCurrentProfile, isApprovedAdmin } from "../../lib/auth/session";
 import { sendApprovalEmail } from "../../lib/email/approval-email";
@@ -8,6 +9,24 @@ import { isSupabaseConfigured } from "../../lib/supabase/env";
 
 function field(formData: FormData, name: string) {
   return String(formData.get(name) ?? "").trim();
+}
+
+function rawField(formData: FormData, name: string) {
+  return String(formData.get(name) ?? "");
+}
+
+async function getPasswordRecoveryRedirectUrl() {
+  const configuredUrl = process.env.NEXT_PUBLIC_APP_URL || process.env.APP_BASE_URL;
+  if (configuredUrl) {
+    return new URL("/auth/callback", configuredUrl).toString();
+  }
+
+  const requestHeaders = await headers();
+  const host = requestHeaders.get("x-forwarded-host") || requestHeaders.get("host");
+  const protocol = requestHeaders.get("x-forwarded-proto") || (host?.startsWith("localhost") ? "http" : "https");
+  const origin = host ? `${protocol}://${host}` : "https://calc.pimseller.ru";
+
+  return new URL("/auth/callback", origin).toString();
 }
 
 export async function signInAction(formData: FormData) {
@@ -48,6 +67,58 @@ export async function registerAction(formData: FormData) {
   }
 
   redirect("/?auth=registered");
+}
+
+export async function requestPasswordResetAction(formData: FormData) {
+  if (!isSupabaseConfigured()) redirect("/forgot-password?status=supabase_not_configured");
+
+  const email = field(formData, "email").toLowerCase();
+  if (!email || !email.includes("@")) {
+    redirect("/forgot-password?status=invalid_email");
+  }
+
+  const supabase = await createClient();
+  const { error } = await supabase.auth.resetPasswordForEmail(email, {
+    redirectTo: await getPasswordRecoveryRedirectUrl()
+  });
+
+  if (error) {
+    console.error("Password recovery email request failed:", error.message);
+    redirect("/forgot-password?status=request_error");
+  }
+
+  redirect("/forgot-password?status=sent");
+}
+
+export async function updatePasswordAction(formData: FormData) {
+  if (!isSupabaseConfigured()) redirect("/account/update-password?status=supabase_not_configured");
+
+  const password = rawField(formData, "password");
+  const passwordConfirmation = rawField(formData, "passwordConfirmation");
+
+  if (password.length < 8) {
+    redirect("/account/update-password?status=password_too_short");
+  }
+
+  if (password !== passwordConfirmation) {
+    redirect("/account/update-password?status=password_mismatch");
+  }
+
+  const supabase = await createClient();
+  const { data: userData, error: userError } = await supabase.auth.getUser();
+
+  if (userError || !userData.user) {
+    redirect("/account/update-password?status=missing_session");
+  }
+
+  const { error } = await supabase.auth.updateUser({ password });
+  if (error) {
+    console.error("Password update failed:", error.message);
+    redirect("/account/update-password?status=update_error");
+  }
+
+  await supabase.auth.signOut({ scope: "local" });
+  redirect("/?auth=password_updated");
 }
 
 export async function signOutAction() {

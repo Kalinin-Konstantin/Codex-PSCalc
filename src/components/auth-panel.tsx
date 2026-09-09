@@ -3,6 +3,7 @@ import { saveDefaultCommercialSettingsAction } from "../app/admin/actions";
 import { approveUserAction, blockUserAction, registerAction, signInAction, signOutAction } from "../app/auth/actions";
 import type { CommercialSettingsProfile } from "../lib/commercial-settings";
 import type { UserProfile } from "../lib/auth/types";
+import { AuthSubmitButton } from "./auth-submit-button";
 
 export type AdminSellerRow = {
   id: string;
@@ -32,6 +33,7 @@ const authMessages: Record<string, string> = {
   signin_error: "Не удалось войти. Проверьте email и пароль.",
   registration_invalid: "Введите email и пароль не короче 8 символов.",
   registration_error: "Не удалось зарегистрироваться. Возможно, такой email уже используется.",
+  password_updated: "Пароль изменён. Теперь войдите с новым паролем.",
   supabase_not_configured: "Supabase ещё не настроен. Добавьте переменные окружения и повторите действие."
 };
 
@@ -56,7 +58,10 @@ export function AuthPanel({ message }: AuthPanelProps) {
               <span>Пароль</span>
               <input name="password" type="password" autoComplete="current-password" required />
             </label>
-            <button type="submit">Войти</button>
+            <Link className="auth-inline-link" href="/forgot-password">
+              Забыли пароль?
+            </Link>
+            <AuthSubmitButton label="Войти" pendingLabel="Входим..." />
           </form>
 
           <form className="auth-form muted-form" action={registerAction}>

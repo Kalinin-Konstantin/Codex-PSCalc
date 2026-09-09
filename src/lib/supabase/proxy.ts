@@ -32,7 +32,20 @@ export async function updateSession(request: NextRequest) {
     }
   );
 
-  await supabase.auth.getClaims();
+  const { error } = await supabase.auth.getClaims();
+
+  if (error?.code === "refresh_token_not_found") {
+    const projectRef = new URL(url).hostname.split(".")[0];
+    const authCookiePrefix = `sb-${projectRef}-auth-token`;
+    const staleAuthCookies = request.cookies
+      .getAll()
+      .filter(({ name }) => name.startsWith(authCookiePrefix));
+
+    staleAuthCookies.forEach(({ name }) => {
+      request.cookies.set(name, "");
+      response.cookies.set(name, "", { maxAge: 0, path: "/" });
+    });
+  }
 
   return response;
 }

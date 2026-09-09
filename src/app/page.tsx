@@ -32,7 +32,15 @@ export default async function Home({ searchParams }: HomeProps) {
     return <AccessStatusPanel profile={profile} />;
   }
 
-  const tariffs = await loadRuntimeTariffData(supabase);
+  const tariffsPromise = loadRuntimeTariffData(supabase);
+  const workspacePromise = loadWorkspace(
+    supabase,
+    profile.id,
+    isApprovedAdmin(profile),
+    params,
+    tariffsPromise
+  );
+  const [tariffs, workspace] = await Promise.all([tariffsPromise, workspacePromise]);
 
   return (
     <>
@@ -41,7 +49,7 @@ export default async function Home({ searchParams }: HomeProps) {
         key={`${params.owner ?? profile.id}:${params.calculation ?? params.seller ?? "new"}`}
         tariffs={tariffs}
         lookups={buildCalculatorLookupData(tariffs)}
-        workspace={await loadWorkspace(supabase, profile.id, isApprovedAdmin(profile), params, tariffs)}
+        workspace={workspace}
       />
     </>
   );
@@ -52,27 +60,22 @@ async function loadWorkspace(
   userId: string,
   isAdmin: boolean,
   params: { owner?: string; seller?: string; calculation?: string; workspace?: string },
-  tariffs: TariffData
+  tariffsPromise: Promise<TariffData>
 ): Promise<CalculatorWorkspace> {
   const ownerId = isAdmin && params.owner ? params.owner : userId;
   const canEdit = ownerId === userId;
-  const defaultSettingsForNewCalculation = await loadDefaultSettings(supabase, tariffs);
-  let ownerEmail: string | undefined;
-
-  if (isAdmin && ownerId !== userId) {
-    const { data: ownerProfile } = await supabase
-      .from("profiles")
-      .select("email")
-      .eq("id", ownerId)
-      .maybeSingle();
-    ownerEmail = ownerProfile?.email ? String(ownerProfile.email) : undefined;
-  }
-
-  const { data: sellerRows } = await supabase
+  const ownerEmailPromise = loadOwnerEmail(supabase, userId, ownerId, isAdmin);
+  const sellersPromise = supabase
     .from("sellers")
     .select("id,owner_id,name")
     .eq("owner_id", ownerId)
     .order("name", { ascending: true });
+  const defaultSettingsPromise = loadDefaultSettings(supabase, tariffsPromise);
+  const [defaultSettingsForNewCalculation, ownerEmail, { data: sellerRows }] = await Promise.all([
+    defaultSettingsPromise,
+    ownerEmailPromise,
+    sellersPromise
+  ]);
 
   const sellers: SellerRecord[] = (sellerRows ?? []).map((seller) => ({
     id: String(seller.id),
@@ -144,15 +147,33 @@ async function loadWorkspace(
 
 async function loadDefaultSettings(
   supabase: Awaited<ReturnType<typeof getCurrentProfile>>["supabase"],
-  tariffs: TariffData
+  tariffsPromise: Promise<TariffData>
 ): Promise<CalculatorSettings> {
-  const { data } = await supabase
+  const settingsPromise = supabase
     .from("commercial_settings_profiles")
     .select("settings")
     .eq("is_default", true)
     .maybeSingle();
+  const [tariffs, { data }] = await Promise.all([tariffsPromise, settingsPromise]);
 
   const baseSettings = buildDefaultSettings(tariffs);
 
   return data?.settings ? applyCommercialSettings(baseSettings, parseCommercialSettings(data.settings)) : baseSettings;
+}
+
+async function loadOwnerEmail(
+  supabase: Awaited<ReturnType<typeof getCurrentProfile>>["supabase"],
+  userId: string,
+  ownerId: string,
+  isAdmin: boolean
+): Promise<string | undefined> {
+  if (!isAdmin || ownerId === userId) return undefined;
+
+  const { data: ownerProfile } = await supabase
+    .from("profiles")
+    .select("email")
+    .eq("id", ownerId)
+    .maybeSingle();
+
+  return ownerProfile?.email ? String(ownerProfile.email) : undefined;
 }
