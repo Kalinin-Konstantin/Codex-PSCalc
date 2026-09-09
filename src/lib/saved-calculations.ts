@@ -50,6 +50,8 @@ export function hydrateCalculatorSettings(baseSettings: CalculatorSettings, valu
   return {
     ...baseSettings,
     ...settings,
+    wbFastHandoverType: normalizeWbFastHandoverType(settings.wbFastHandoverType, baseSettings.wbFastHandoverType),
+    ozonFastHandoverType: normalizeOzonFastHandoverType(settings.ozonFastHandoverType, baseSettings.ozonFastHandoverType),
     warehouseOperationGroups: mergeRecord(baseSettings.warehouseOperationGroups, settings.warehouseOperationGroups),
     warehouseOperationMarkupPercents: mergeRecord(baseSettings.warehouseOperationMarkupPercents, settings.warehouseOperationMarkupPercents),
     warehouseOperationRowMarkupPercents: mergeRecord(baseSettings.warehouseOperationRowMarkupPercents, settings.warehouseOperationRowMarkupPercents),
@@ -57,6 +59,19 @@ export function hydrateCalculatorSettings(baseSettings: CalculatorSettings, valu
     warehouseStorageMarkupPercents: mergeRecord(baseSettings.warehouseStorageMarkupPercents, settings.warehouseStorageMarkupPercents),
     warehouseFulfillmentExtraOperations: mergeRecord(baseSettings.warehouseFulfillmentExtraOperations, settings.warehouseFulfillmentExtraOperations)
   };
+}
+
+function normalizeWbFastHandoverType(value: unknown, fallback: CalculatorSettings["wbFastHandoverType"]): CalculatorSettings["wbFastHandoverType"] {
+  return value === "under_13" || value === "from_13_to_42" || value === "from_42_to_48" ? value : fallback;
+}
+
+function normalizeOzonFastHandoverType(value: unknown, fallback: CalculatorSettings["ozonFastHandoverType"]): CalculatorSettings["ozonFastHandoverType"] {
+  if (value === "under_12" || value === "sc_courier_under_12") return "under_12";
+  if (value === "from_12_to_24" || value === "sc_courier_12_24" || value === "pvz_ppz_recommended_slot") {
+    return "from_12_to_24";
+  }
+  if (value === "from_24_to_36") return "from_24_to_36";
+  return fallback;
 }
 
 function mergeRecord<T extends Record<string, unknown>>(base: T, value: unknown): T {

@@ -5,7 +5,9 @@ import {
   classifySkuDimensions,
   flattenResults,
   labelForMarketplace,
+  labelForOzonFastHandoverType,
   labelForScheme,
+  labelForWbFastHandoverType,
   labelForWbSupplyType
 } from "./calculator.ts";
 import type { CalculationResult, CalculatorSettings, CostBreakdownItem, SchemeResult, SkuInput, TariffData } from "./types";
@@ -273,8 +275,10 @@ function buildInputsSheet(
     ["Кластер доставки Ozon", settings.ozonDeliveryCluster],
     ["Дней хранения", settings.storageDays],
     ["Быстрая сдача", settings.fastHandover ? "Да" : "Нет"],
+    ["Интервал WB FBS", settings.fastHandover ? labelForWbFastHandoverType(settings.wbFastHandoverType) : "Не применяется"],
+    ["Интервал Ozon FBS", settings.fastHandover ? labelForOzonFastHandoverType(settings.ozonFastHandoverType) : "Не применяется"],
     ["Режим НДС", settings.vatDisplayMode === "with_vat" ? "с НДС 22%" : "без НДС"],
-    ["Источник комиссий WB", tariffs.logistics.wildberriesLogistics.commissionSource ?? "KVV_Wildberries_комиссии_с_07.07.26.xlsx"],
+    ["Источник комиссий WB", tariffs.logistics.wildberriesLogistics.commissionSource ?? "commission-3.xlsx"],
     ["Источник тарифов Ozon", tariffs.logistics.ozonLogistics.source ?? "Тарифные справочники Ozon"],
     [],
     [

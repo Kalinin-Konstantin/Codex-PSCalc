@@ -4,7 +4,8 @@ export type LastMileZone = "city" | "region";
 export type WbSupplyType = "box" | "pallet";
 export type VatDisplayMode = "without_vat" | "with_vat";
 export type CostVatMode = "without_vat" | "with_vat" | "no_vat";
-export type OzonFastHandoverType = "sc_courier_under_12" | "sc_courier_12_24" | "pvz_ppz_recommended_slot";
+export type WbFastHandoverType = "under_13" | "from_13_to_42" | "from_42_to_48";
+export type OzonFastHandoverType = "under_12" | "from_12_to_24" | "from_24_to_36";
 export type PresentationMode = "client" | "internal";
 export type PimProfitCenter = "firstMile" | "warehouse" | "middleMile" | "lastMile";
 export type WarehouseOperationGroup = "receiving" | "storage" | "fulfillment" | "shipping";
@@ -43,6 +44,7 @@ export type CalculatorSettings = {
   ozonDeliveryCluster: string;
   storageDays: number;
   fastHandover: boolean;
+  wbFastHandoverType: WbFastHandoverType;
   ozonFastHandoverType: OzonFastHandoverType;
   vatDisplayMode: VatDisplayMode;
   presentationMode: PresentationMode;

@@ -56,7 +56,8 @@ const settings: CalculatorSettings = {
   ozonDeliveryCluster: "Москва, МО и Дальние регионы",
   storageDays: 30,
   fastHandover: false,
-  ozonFastHandoverType: "sc_courier_under_12",
+  wbFastHandoverType: "under_13",
+  ozonFastHandoverType: "under_12",
   vatDisplayMode: "without_vat",
   presentationMode: "client",
   firstMileMarkupPercent: 0,
@@ -159,8 +160,10 @@ const skus: SkuInput[] = [
 ];
 
 test("old saved calculation settings are hydrated with current calculator defaults", () => {
+  const { wbFastHandoverType: _wbFastHandoverType, ...settingsWithoutWbInterval } = settings;
   const legacySettings = {
-    ...settings,
+    ...settingsWithoutWbInterval,
+    ozonFastHandoverType: "pvz_ppz_recommended_slot",
     warehouseOperationGroups: undefined,
     warehouseOperationMarkupPercents: undefined,
     warehouseOperationRowMarkupPercents: undefined,
@@ -176,6 +179,8 @@ test("old saved calculation settings are hydrated with current calculator defaul
   assert.deepEqual(hydrated.warehouseOperationMarkupPercents, settings.warehouseOperationMarkupPercents);
   assert.deepEqual(hydrated.warehouseOperationRowMarkupPercents, settings.warehouseOperationRowMarkupPercents);
   assert.deepEqual(hydrated.warehouseFulfillmentExtraOperations, settings.warehouseFulfillmentExtraOperations);
+  assert.equal(hydrated.wbFastHandoverType, "under_13");
+  assert.equal(hydrated.ozonFastHandoverType, "from_12_to_24");
   assert.equal(result.wildberries.fbs.isComplete, true);
 });
 
@@ -321,10 +326,10 @@ test("commission lookups use marketplace source files", () => {
 });
 
 test("wildberries commission columns are mapped to FBO/FBS/DBS schemes", () => {
-  assert.equal(wbSource.source, "KVV_Wildberries_комиссии_с_07.07.26.xlsx");
+  assert.equal(wbSource.source, "commission-3.xlsx");
   assert.equal(wbSource.columnMapping.fbo, "Склад WB (FBW), %");
   assert.equal(wbSource.columnMapping.fbs, "Маркетплейс (FBS), %");
-  assert.equal(wbSource.columnMapping.dbs, "Витрина (DBS) / Курьер WB (DBW) / Доставка в ПВЗ (DBS в ПВЗ), %");
+  assert.equal(wbSource.columnMapping.dbs, "Витрина (DBS)/Деливери WB (DBW), %");
 
   const first = tariffs.wildberriesCommissions.find((entry) => entry.subject === "Вешалки настенные");
   assert.ok(first);
@@ -362,7 +367,7 @@ test("wildberries category without subject does not fall back to the first categ
 });
 
 test("ozon commission columns and price bands are mapped to scheme rates with RFBS as DBS", () => {
-  assert.equal(ozonSource.source, "Таблица_категорий_для_расчёта_вознаграждения_28082026-2_1784189410.xlsx");
+  assert.equal(ozonSource.source, "Таблица_категорий_для_расчёта_вознаграждения_28082026-3_1787574038.xlsx");
   assert.equal(ozonSource.effectiveFrom, "2026-08-28");
   assert.equal(ozonSource.columnMapping.mainCategory, "Основная категория");
   assert.equal(ozonSource.columnMapping.fboColumns, "D:F");
@@ -374,23 +379,23 @@ test("ozon commission columns and price bands are mapped to scheme rates with RF
   assert.ok(sample);
   assert.equal(sample.mainCategory, "Электроника");
   assert.equal(sample.effectiveFrom, "2026-08-28");
-  assert.equal(sample.commissionSource, "Таблица_категорий_для_расчёта_вознаграждения_28082026-2_1784189410.xlsx");
-  assert.equal(sample.commissionBands.fbo.to100, 0.2);
-  assert.equal(sample.commissionBands.fbo.over10000, 0.5);
-  assert.equal(sample.commissionBands.fbs["300to1500"], 0.5);
-  assert.equal(sample.commissionBands.dbs["1500to5000"], 0.5);
+  assert.equal(sample.commissionSource, "Таблица_категорий_для_расчёта_вознаграждения_28082026-3_1787574038.xlsx");
+  assert.equal(sample.commissionBands.fbo.to100, 0.17);
+  assert.equal(sample.commissionBands.fbo.over10000, 0.47);
+  assert.equal(sample.commissionBands.fbs["300to1500"], 0.47);
+  assert.equal(sample.commissionBands.dbs["1500to5000"], 0.47);
 
   assert.equal(
     findOzonCommission({ price: 99, ozonProductType: "3D-очки", ozonCategory: "VR-устройства и аксессуары" }, "fbo", tariffs.ozonCommissions),
-    0.2
+    0.17
   );
   assert.equal(
     findOzonCommission({ price: 5000, ozonProductType: "3D-очки", ozonCategory: "VR-устройства и аксессуары" }, "fbs", tariffs.ozonCommissions),
-    0.5
+    0.47
   );
   assert.equal(
     findOzonCommission({ price: 5001, ozonProductType: "3D-очки", ozonCategory: "VR-устройства и аксессуары" }, "dbs", tariffs.ozonCommissions),
-    0.5
+    0.47
   );
 });
 
@@ -407,15 +412,15 @@ test("ozon mixer commission uses selected product type category and SKU price ba
       .filter((type) => type.includes("Миксер")),
     ["Миксер кухонный"]
   );
-  assert.equal(findOzonCommission({ ...mixer, price: 4000 }, "fbo", tariffs.ozonCommissions), 0.54);
+  assert.equal(findOzonCommission({ ...mixer, price: 4000 }, "fbo", tariffs.ozonCommissions), 0.51);
   assert.equal(
     findOzonCommission({ ozonCategory: "миксеры, блендеры, измельчители", ozonProductType: "миксер кухонный", price: 4000 }, "fbo", tariffs.ozonCommissions),
-    0.54
+    0.51
   );
-  assert.equal(findOzonCommission({ ...mixer, price: 9000 }, "fbo", tariffs.ozonCommissions), 0.54);
-  assert.equal(findOzonCommission({ ...mixer, price: 12000 }, "fbo", tariffs.ozonCommissions), 0.54);
-  assert.equal(findOzonCommission({ ...mixer, price: 9000 }, "fbs", tariffs.ozonCommissions), 0.54);
-  assert.equal(findOzonCommission({ ...mixer, price: 9000 }, "dbs", tariffs.ozonCommissions), 0.54);
+  assert.equal(findOzonCommission({ ...mixer, price: 9000 }, "fbo", tariffs.ozonCommissions), 0.51);
+  assert.equal(findOzonCommission({ ...mixer, price: 12000 }, "fbo", tariffs.ozonCommissions), 0.51);
+  assert.equal(findOzonCommission({ ...mixer, price: 9000 }, "fbs", tariffs.ozonCommissions), 0.51);
+  assert.equal(findOzonCommission({ ...mixer, price: 9000 }, "dbs", tariffs.ozonCommissions), 0.51);
 });
 
 test("ozon category without product type does not fall back to a category commission", () => {
@@ -576,10 +581,10 @@ test("ozon commission lookup avoids charity duplicates for regular furniture SKU
   const tableFbsCommission = table.ozon.fbs.breakdown.find((item) => item.key === "commission");
   const tableDbsCommission = table.ozon.dbs.breakdown.find((item) => item.key === "commission");
 
-  assert.equal(cabinetFbsCommission?.label, "Комиссия маркетплейса 54%");
-  assert.equal(cabinetDbsCommission?.label, "Комиссия маркетплейса 54%");
-  assert.equal(tableFbsCommission?.label, "Комиссия маркетплейса 54%");
-  assert.equal(tableDbsCommission?.label, "Комиссия маркетплейса 54%");
+  assert.equal(cabinetFbsCommission?.label, "Комиссия маркетплейса 51%");
+  assert.equal(cabinetDbsCommission?.label, "Комиссия маркетплейса 51%");
+  assert.equal(tableFbsCommission?.label, "Комиссия маркетплейса 51%");
+  assert.equal(tableDbsCommission?.label, "Комиссия маркетплейса 51%");
 });
 
 test("missing marketplace commission creates an incomplete scheme instead of a silent fallback", () => {
@@ -1105,39 +1110,57 @@ test("middle mile markups split by volume tiers", () => {
 test("fast handover discounts apply only to FBS with marketplace-specific rules", () => {
   const withoutDiscount = calculateAllSchemes(skus[0], settings, tariffs);
   const withDiscount = calculateAllSchemes(skus[0], { ...settings, fastHandover: true }, tariffs);
-  const ozonTwoPercent = calculateAllSchemes(
+  const nextIntervals = calculateAllSchemes(
     skus[0],
-    { ...settings, fastHandover: true, ozonFastHandoverType: "pvz_ppz_recommended_slot" },
+    {
+      ...settings,
+      fastHandover: true,
+      wbFastHandoverType: "from_13_to_42",
+      ozonFastHandoverType: "from_12_to_24"
+    },
+    tariffs
+  );
+  const noDiscountIntervals = calculateAllSchemes(
+    skus[0],
+    {
+      ...settings,
+      fastHandover: true,
+      wbFastHandoverType: "from_42_to_48",
+      ozonFastHandoverType: "from_24_to_36"
+    },
     tariffs
   );
   const part = (result: typeof withDiscount.wildberries.fbs, key: string) => result.breakdown.find((item) => item.key === key);
 
   assert.equal(part(withoutDiscount.wildberries.fbo, "commission")?.label, "Комиссия маркетплейса 35.5%");
   assert.equal(part(withDiscount.wildberries.fbo, "commission")?.label, "Комиссия маркетплейса 35.5%");
-  assert.equal(part(withDiscount.wildberries.fbs, "commission")?.label, "Комиссия маркетплейса 38.5% (40%-1.5%)");
-  assert.equal(part(withDiscount.wildberries.fbs, "commission")?.amountRub, 1278.07);
+  assert.equal(part(withDiscount.wildberries.fbs, "commission")?.label, "Комиссия маркетплейса 40%");
+  assert.equal(part(withDiscount.wildberries.fbs, "commission")?.amountRub, 1327.87);
   assert.equal(
     part(withDiscount.wildberries.fbs, "commission")?.calculationNote,
-    "Цена товара х ставка комиссии 38.5%. Применена скидка 1.5% за быструю сдачу отправления."
+    "Цена товара х базовая ставка комиссии 40%."
   );
+  assert.equal(part(withDiscount.wildberries.fbs, "commissionDiscount")?.label, "Скидка за быструю сдачу WB 5 п.п.");
+  assert.equal(part(withDiscount.wildberries.fbs, "commissionDiscount")?.amountRub, -165.98);
+  assert.match(part(withDiscount.wildberries.fbs, "commissionDiscount")?.calculationNote ?? "", /до 13 часов/);
+  assert.equal(part(nextIntervals.wildberries.fbs, "commissionDiscount")?.label, "Скидка за быструю сдачу WB 3.5 п.п.");
+  assert.equal(part(nextIntervals.wildberries.fbs, "commissionDiscount")?.amountRub, -116.19);
+  assert.equal(part(noDiscountIntervals.wildberries.fbs, "commissionDiscount"), undefined);
   assert.equal(part(withDiscount.wildberries.dbs, "commission")?.label, "Комиссия маркетплейса 45%");
-  assert.equal(part(withDiscount.wildberries.dbs, "fastHandoverDiscount"), undefined);
+  assert.equal(part(withDiscount.wildberries.dbs, "commissionDiscount"), undefined);
 
-  assert.equal(part(withDiscount.ozon.fbo, "commission")?.label, "Комиссия маркетплейса 54%");
-  assert.equal(part(withDiscount.ozon.fbs, "commission")?.label, "Комиссия маркетплейса 51% (54%-3%)");
+  assert.equal(part(withDiscount.ozon.fbo, "commission")?.label, "Комиссия маркетплейса 51%");
+  assert.equal(part(withDiscount.ozon.fbs, "commission")?.label, "Комиссия маркетплейса 51%");
   assert.equal(part(withDiscount.ozon.fbs, "commission")?.amountRub, 1693.03);
-  assert.equal(
-    part(withDiscount.ozon.fbs, "commission")?.calculationNote,
-    "Цена товара х ставка комиссии 51%. Применена скидка 3% за быструю сдачу отправления. Данные комиссии вступят в силу с 28.08.2026."
-  );
-  assert.equal(
-    part(ozonTwoPercent.ozon.fbs, "commission")?.calculationNote,
-    "Цена товара х ставка комиссии 52%. Применена скидка 2% за быструю сдачу отправления. Данные комиссии вступят в силу с 28.08.2026."
-  );
-  assert.equal(part(ozonTwoPercent.ozon.fbs, "commission")?.label, "Комиссия маркетплейса 52% (54%-2%)");
-  assert.equal(part(ozonTwoPercent.ozon.fbs, "commission")?.amountRub, 1726.23);
-  assert.equal(part(withDiscount.ozon.dbs, "commission")?.label, "Комиссия маркетплейса 54%");
-  assert.equal(part(withDiscount.ozon.dbs, "fastHandoverDiscount"), undefined);
+  assert.equal(part(withDiscount.ozon.fbs, "commission")?.calculationNote, "Цена товара х базовая ставка комиссии 51%.");
+  assert.equal(part(withDiscount.ozon.fbs, "commissionDiscount")?.label, "Скидка за быструю сдачу Ozon 3 п.п.");
+  assert.equal(part(withDiscount.ozon.fbs, "commissionDiscount")?.amountRub, -99.59);
+  assert.match(part(withDiscount.ozon.fbs, "commissionDiscount")?.calculationNote ?? "", /до 12 часов/);
+  assert.equal(part(nextIntervals.ozon.fbs, "commissionDiscount")?.label, "Скидка за быструю сдачу Ozon 2 п.п.");
+  assert.equal(part(nextIntervals.ozon.fbs, "commissionDiscount")?.amountRub, -66.39);
+  assert.equal(part(noDiscountIntervals.ozon.fbs, "commissionDiscount"), undefined);
+  assert.equal(part(withDiscount.ozon.dbs, "commission")?.label, "Комиссия маркетплейса 51%");
+  assert.equal(part(withDiscount.ozon.dbs, "commissionDiscount"), undefined);
 });
 
 test("ozon future commission tariff note disappears after effective date", () => {
@@ -1192,10 +1215,8 @@ test("dimension warnings are non-blocking and WB SGT does not receive fast hando
   assert.ok(sgt.wildberries.fbs.warnings.some((warning) => warning.includes("скидка за быструю сдачу не применяется")));
   assert.deepEqual(sgt.ozon.fbs.warnings.filter((warning) => warning.includes("Ozon КГТ")), []);
   assert.equal(kgtPlus.wildberries.fbs.isComplete, true);
-  assert.equal(
-    kgtPlus.wildberries.fbs.breakdown.find((item) => item.key === "commission")?.label,
-    "Комиссия маркетплейса 38.5% (40%-1.5%)"
-  );
+  assert.equal(kgtPlus.wildberries.fbs.breakdown.find((item) => item.key === "commission")?.label, "Комиссия маркетплейса 40%");
+  assert.equal(kgtPlus.wildberries.fbs.breakdown.find((item) => item.key === "commissionDiscount")?.label, "Скидка за быструю сдачу WB 5 п.п.");
   assert.ok(kgtPlus.wildberries.fbs.warnings.some((warning) => warning.includes("WB КГТ+")));
   assert.deepEqual(kgtPlus.ozon.fbs.warnings.filter((warning) => warning.includes("Ozon КГТ")), []);
   assert.deepEqual(standard.wildberries.fbs.warnings.filter((warning) => warning.startsWith("Предупреждение:")), []);
@@ -1456,10 +1477,11 @@ test("Ozon marketplace logistics use the current FBO/FBS tariff matrix", () => {
   assert.equal(nonlocalFbsPart("ozonFbsNonlocalMarkup"), undefined);
   assert.deepEqual(nonlocalFbo.warnings, []);
   assert.deepEqual(nonlocalFbs.warnings, []);
-  assert.equal(localKazan.breakdown.find((item) => item.key === "commission")?.label, "Комиссия маркетплейса 51% (54%-3%)");
+  assert.equal(localKazan.breakdown.find((item) => item.key === "commission")?.label, "Комиссия маркетплейса 51%");
   assert.equal(localKazan.breakdown.find((item) => item.key === "commission")?.amountWithVatRub, 2065.5);
-  assert.match(localKazan.breakdown.find((item) => item.key === "commission")?.calculationNote ?? "", /скидка 3% за локальную продажу/);
-  assert.equal(localUnlisted.breakdown.find((item) => item.key === "commission")?.label, "Комиссия маркетплейса 54%");
+  assert.equal(localKazan.breakdown.find((item) => item.key === "commissionDiscount")?.amountWithVatRub, -121.5);
+  assert.match(localKazan.breakdown.find((item) => item.key === "commissionDiscount")?.calculationNote ?? "", /локальная продажа/);
+  assert.equal(localUnlisted.breakdown.find((item) => item.key === "commission")?.label, "Комиссия маркетплейса 51%");
   assert.equal(dbsKeys.includes("ozonFboLogisticsTariff"), false);
   assert.equal(dbsKeys.includes("ozonFbsLogistics"), false);
   assert.equal(dbsKeys.includes("ozonFboStorage"), false);
@@ -1517,8 +1539,8 @@ test("Ozon marketplace tariffs are treated as VAT-inclusive source amounts", () 
 
   assert.ok(ozonMarketplaceItems.every((item) => item.vatMode === "with_vat"));
   assert.ok(ozonMarketplaceItems.every((item) => item.vatNote === "без НДС"));
-  assert.equal(fboPart("commission")?.amountWithVatRub, 7830);
-  assert.equal(fboPart("commission")?.amountRub, 6418.03);
+  assert.equal(fboPart("commission")?.amountWithVatRub, 7395);
+  assert.equal(fboPart("commission")?.amountRub, 6061.48);
   assert.equal(fboPart("ozonFboLogisticsTariff")?.amountWithVatRub, 857);
   assert.equal(fboPart("ozonFboLogisticsTariff")?.amountRub, 702.46);
   assert.equal(fboPart("ozonFboNonlocalMarkup"), undefined);
@@ -1530,8 +1552,8 @@ test("Ozon marketplace tariffs are treated as VAT-inclusive source amounts", () 
   assert.equal(fbsPart("ozonFbsAcceptance")?.amountRub, 16.39);
   assert.equal(fbsPart("ozonFbsLogistics")?.amountWithVatRub, 857);
   assert.equal(fbsPart("ozonFbsLogistics")?.amountRub, 702.46);
-  assert.equal(dbsPart("commission")?.amountWithVatRub, 7830);
-  assert.equal(dbsPart("commission")?.amountRub, 6418.03);
+  assert.equal(dbsPart("commission")?.amountWithVatRub, 7395);
+  assert.equal(dbsPart("commission")?.amountRub, 6061.48);
 });
 
 test("every SKU returns all six marketplace and scheme combinations", () => {
@@ -1562,9 +1584,9 @@ test("display breakdown follows client article order without changing totals", (
     [result.wildberries.fbo, ["Первая миля", "Комиссия маркетплейса 35.5%", "Приёмка WB", "Хранение WB", "Логистика WB до покупателя"]],
     [result.wildberries.fbs, ["Первая миля", "Комиссия маркетплейса 40%", "Операции PIM.Seller", "Средняя миля", "Логистика WB FBS"]],
     [result.wildberries.dbs, ["Первая миля", "Комиссия маркетплейса 45%", "Операции PIM.Seller", "Последняя миля"]],
-    [result.ozon.fbo, ["Первая миля", "Комиссия маркетплейса 54%", "Хранение Ozon", "Логистика Ozon", "Доставка до ПВЗ"]],
-    [result.ozon.fbs, ["Первая миля", "Комиссия маркетплейса 54%", "Операции PIM.Seller", "Средняя миля", "Приёмка отправления", "Логистика Ozon", "Доставка до ПВЗ"]],
-    [result.ozon.dbs, ["Первая миля", "Комиссия маркетплейса 54%", "Операции PIM.Seller", "Последняя миля"]]
+    [result.ozon.fbo, ["Первая миля", "Комиссия маркетплейса 51%", "Хранение Ozon", "Логистика Ozon", "Доставка до ПВЗ"]],
+    [result.ozon.fbs, ["Первая миля", "Комиссия маркетплейса 51%", "Операции PIM.Seller", "Средняя миля", "Приёмка отправления", "Логистика Ozon", "Доставка до ПВЗ"]],
+    [result.ozon.dbs, ["Первая миля", "Комиссия маркетплейса 51%", "Операции PIM.Seller", "Последняя миля"]]
   ]);
 
   for (const schemeResult of flattenResults(result)) {
@@ -1669,5 +1691,5 @@ test("golden furniture examples have stable best options", () => {
     const best = findBestResult(calculateAllSchemes(sku, settings, tariffs));
     return `${sku.id}:${best.marketplace}:${best.scheme}`;
   });
-  assert.deepEqual(bestBySku, ["hanger:wildberries:dbs", "cabinet:ozon:fbo", "table:wildberries:dbs"]);
+  assert.deepEqual(bestBySku, ["hanger:ozon:fbo", "cabinet:ozon:fbo", "table:wildberries:dbs"]);
 });

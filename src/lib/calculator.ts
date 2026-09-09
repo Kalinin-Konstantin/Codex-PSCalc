@@ -23,7 +23,6 @@ import type {
 
 const SCHEMES: Scheme[] = ["fbo", "fbs", "dbs"];
 const VAT_RATE = 0.22;
-const WB_FAST_HANDOVER_DISCOUNT = 0.015;
 const WAREHOUSE_OPERATIONS_DISPLAY_KEY = "warehouseOperations";
 const WB_FBS_DISTRICT_BY_DESTINATION_CITY: Record<string, string> = {
   "Москва": "Центральный федеральный округ",
@@ -40,14 +39,14 @@ const WB_FBS_DISTRICT_BY_DESTINATION_CITY: Record<string, string> = {
 };
 const DISPLAY_BREAKDOWN_ORDER: Record<Marketplace, Record<Scheme, string[]>> = {
   wildberries: {
-    fbo: ["firstMile", "commission", "wbAcceptance", "wbStorage", "wbLastMile"],
-    fbs: ["firstMile", "commission", WAREHOUSE_OPERATIONS_DISPLAY_KEY, "middleMile", "wbFbsLastMile"],
-    dbs: ["firstMile", "commission", WAREHOUSE_OPERATIONS_DISPLAY_KEY, "lastMile"]
+    fbo: ["firstMile", "commission", "commissionDiscount", "wbAcceptance", "wbStorage", "wbLastMile"],
+    fbs: ["firstMile", "commission", "commissionDiscount", WAREHOUSE_OPERATIONS_DISPLAY_KEY, "middleMile", "wbFbsLastMile"],
+    dbs: ["firstMile", "commission", "commissionDiscount", WAREHOUSE_OPERATIONS_DISPLAY_KEY, "lastMile"]
   },
   ozon: {
-    fbo: ["firstMile", "commission", "ozonFboStorage", "ozonFboLogisticsTariff", "ozonPickupPoint"],
-    fbs: ["firstMile", "commission", WAREHOUSE_OPERATIONS_DISPLAY_KEY, "middleMile", "ozonFbsAcceptance", "ozonFbsLogistics", "ozonPickupPoint"],
-    dbs: ["firstMile", "commission", WAREHOUSE_OPERATIONS_DISPLAY_KEY, "lastMile"]
+    fbo: ["firstMile", "commission", "commissionDiscount", "ozonFboStorage", "ozonFboLogisticsTariff", "ozonPickupPoint"],
+    fbs: ["firstMile", "commission", "commissionDiscount", WAREHOUSE_OPERATIONS_DISPLAY_KEY, "middleMile", "ozonFbsAcceptance", "ozonFbsLogistics", "ozonPickupPoint"],
+    dbs: ["firstMile", "commission", "commissionDiscount", WAREHOUSE_OPERATIONS_DISPLAY_KEY, "lastMile"]
   }
 };
 const DISPLAY_LABELS: Record<string, string> = {
@@ -69,13 +68,15 @@ type DraftBreakdownItem = Omit<CostBreakdownItem, "amountWithoutVatRub" | "amoun
 type CommissionDiscount = {
   value: number;
   reason: "fastHandover" | "ozonLocalSale";
+  conditionLabel?: string;
   cluster?: string;
   effectiveFrom?: string;
 };
 type CommissionCost = {
-  amountRub: number;
-  rate: number;
-  originalRate: number;
+  baseAmountRub: number;
+  discountAmountRub: number;
+  baseRate: number;
+  effectiveRate: number;
   discount: CommissionDiscount | null;
   commissionSource?: string;
   effectiveFrom?: string;
@@ -269,8 +270,8 @@ function calculateMarketplaceScheme(
     },
     {
       key: "commission",
-      label: commission == null ? "Комиссия маркетплейса" : `Комиссия маркетплейса ${formatCommissionRate(commission)}`,
-      amountRub: commission?.amountRub ?? 0,
+      label: commission == null ? "Комиссия маркетплейса" : `Комиссия маркетплейса ${formatRate(commission.baseRate)}`,
+      amountRub: commission?.baseAmountRub ?? 0,
       source: "marketplace",
       vatMode: "with_vat",
       calculationNote:
@@ -279,6 +280,9 @@ function calculateMarketplaceScheme(
           : commissionCalculationNote(commission)
     }
   ];
+  if (commission?.discount) {
+    breakdown.push(commissionDiscountBreakdown(marketplace, commission));
+  }
   if (firstMile == null && scheme === "fbo") {
     warnings.push(`Предупреждение: не найден справочный тариф первой мили PIM.Seller для маршрута "${settings.originCity} → ${settings.firstMileCity}"`);
   } else if (firstMile == null) {
@@ -365,7 +369,7 @@ function calculateMarketplaceScheme(
 }
 
 function normalizeBreakdownForVat(breakdown: DraftBreakdownItem[], displayMode: VatDisplayMode): CostBreakdownItem[] {
-  return breakdown.map((item) => {
+  const normalized = breakdown.map((item) => {
     const withoutVat = amountWithoutVat(item.amountRub, item.vatMode);
     const withVat = amountWithVat(item.amountRub, item.vatMode);
     const amountRub = displayMode === "with_vat" ? withVat : withoutVat;
@@ -377,6 +381,24 @@ function normalizeBreakdownForVat(breakdown: DraftBreakdownItem[], displayMode: 
       vatNote: vatNote(item.vatMode, displayMode)
     };
   });
+
+  const commissionIndex = breakdown.findIndex((item) => item.key === "commission");
+  const discountIndex = breakdown.findIndex((item) => item.key === "commissionDiscount");
+  if (commissionIndex < 0 || discountIndex < 0) return normalized;
+
+  const commission = breakdown[commissionIndex];
+  const discount = breakdown[discountIndex];
+  const netSourceAmount = commission.amountRub + discount.amountRub;
+  const netWithoutVat = money(amountWithoutVat(netSourceAmount, commission.vatMode));
+  const netWithVat = money(amountWithVat(netSourceAmount, commission.vatMode));
+  const normalizedCommission = normalized[commissionIndex];
+  const normalizedDiscount = normalized[discountIndex];
+  normalizedDiscount.amountWithoutVatRub = money(netWithoutVat - normalizedCommission.amountWithoutVatRub);
+  normalizedDiscount.amountWithVatRub = money(netWithVat - normalizedCommission.amountWithVatRub);
+  normalizedDiscount.amountRub =
+    displayMode === "with_vat" ? normalizedDiscount.amountWithVatRub : normalizedDiscount.amountWithoutVatRub;
+
+  return normalized;
 }
 
 function applyPimCommercialMarkup(item: DraftBreakdownItem, settings: CalculatorSettings): DraftBreakdownItem {
@@ -583,9 +605,10 @@ function commissionCost(
   const discount = commissionDiscount(marketplace, scheme, settings, sku, tariffs.logistics);
   const effectiveRate = applyCommissionDiscount(rate, discount);
   return {
-    amountRub: sku.price * effectiveRate,
-    rate: effectiveRate,
-    originalRate: rate,
+    baseAmountRub: sku.price * rate,
+    discountAmountRub: sku.price * (rate - effectiveRate),
+    baseRate: rate,
+    effectiveRate,
     discount,
     commissionSource: ozonEntry?.commissionSource,
     effectiveFrom: ozonEntry?.effectiveFrom
@@ -607,17 +630,23 @@ function commissionDiscount(
     return {
       value: discount.percent,
       reason: "ozonLocalSale",
+      conditionLabel: `локальная продажа в кластере "${deliveryCluster}"`,
       cluster: deliveryCluster,
       effectiveFrom: logistics.ozonLogistics.localSaleDiscountEffectiveFrom
     };
   }
   if (!settings.fastHandover || scheme !== "fbs") return null;
   if (marketplace === "wildberries") {
-    return classifySkuDimensions(sku).wildberries === "sgt"
-      ? null
-      : { value: WB_FAST_HANDOVER_DISCOUNT, reason: "fastHandover" };
+    if (classifySkuDimensions(sku).wildberries === "sgt") return null;
+    const value = wbFastHandoverDiscount(settings.wbFastHandoverType);
+    return value > 0
+      ? { value, reason: "fastHandover", conditionLabel: labelForWbFastHandoverType(settings.wbFastHandoverType) }
+      : null;
   }
-  return { value: ozonFastHandoverDiscount(settings.ozonFastHandoverType), reason: "fastHandover" };
+  const value = ozonFastHandoverDiscount(settings.ozonFastHandoverType);
+  return value > 0
+    ? { value, reason: "fastHandover", conditionLabel: labelForOzonFastHandoverType(settings.ozonFastHandoverType) }
+    : null;
 }
 
 function addDimensionWarnings(marketplace: Marketplace, scheme: Scheme, classes: SkuDimensionClasses, warnings: string[]): void {
@@ -636,9 +665,16 @@ function ozonKgtDbsWarning(): string {
   return "Предупреждение: Ozon КГТ DBS/RFBS — комиссия берется из RFBS, доставка PIM.Seller считается по расчётному весу; маркетплейс-логистика Ozon в DBS не применяется.";
 }
 
+function wbFastHandoverDiscount(type: CalculatorSettings["wbFastHandoverType"]): number {
+  if (type === "under_13") return 0.05;
+  if (type === "from_13_to_42") return 0.035;
+  return 0;
+}
+
 function ozonFastHandoverDiscount(type: CalculatorSettings["ozonFastHandoverType"]): number {
-  if (type === "sc_courier_under_12") return 0.03;
-  return 0.02;
+  if (type === "under_12") return 0.03;
+  if (type === "from_12_to_24") return 0.02;
+  return 0;
 }
 
 function applyCommissionDiscount(rate: number, discount: CommissionDiscount | null): number {
@@ -655,25 +691,49 @@ function formatDecimal(value: number): string {
   return new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(value);
 }
 
-function formatCommissionRate(commission: CommissionCost): string {
-  if (!commission.discount) return formatRate(commission.rate);
-  return `${formatRate(commission.rate)} (${formatRate(commission.originalRate)}-${formatRate(commission.discount.value)})`;
-}
-
 function commissionCalculationNote(commission: CommissionCost): string {
-  return `Цена товара х ставка комиссии ${formatRate(commission.rate)}.${commissionDiscountNote(commission)}${futureCommissionTariffNote(commission)}`;
+  return `Цена товара х базовая ставка комиссии ${formatRate(commission.baseRate)}.${futureCommissionTariffNote(commission)}`;
 }
 
-function commissionDiscountNote(commission: CommissionCost): string {
-  if (!commission.discount) return "";
-  if (commission.discount.reason === "fastHandover") {
-    return ` Применена скидка ${formatRate(commission.discount.value)} за быструю сдачу отправления.`;
-  }
+function commissionDiscountBreakdown(marketplace: Marketplace, commission: CommissionCost): DraftBreakdownItem {
+  const discount = commission.discount!;
   const effectiveNote =
-    commission.discount.effectiveFrom && todayIsoDate() < commission.discount.effectiveFrom
-      ? ` Скидка действует с ${formatIsoDate(commission.discount.effectiveFrom)}.`
+    discount.effectiveFrom && todayIsoDate() < discount.effectiveFrom
+      ? ` Скидка действует с ${formatIsoDate(discount.effectiveFrom)}.`
       : "";
-  return ` Применена скидка ${formatRate(commission.discount.value)} за локальную продажу в кластере "${commission.discount.cluster}".${effectiveNote}`;
+  const condition = discount.conditionLabel ? ` Условие: ${discount.conditionLabel}.` : "";
+  const label =
+    discount.reason === "fastHandover"
+      ? `Скидка за быструю сдачу ${marketplace === "wildberries" ? "WB" : "Ozon"} ${formatPercentagePoints(discount.value)}`
+      : `Скидка Ozon за локальную продажу ${formatRate(discount.value)}`;
+  const discountValue = discount.reason === "fastHandover" ? formatPercentagePoints(discount.value) : formatRate(discount.value);
+  return {
+    key: "commissionDiscount",
+    label,
+    amountRub: -commission.discountAmountRub,
+    source: "marketplace",
+    vatMode: "with_vat",
+    calculationNote:
+      `Цена товара х скидка ${discountValue} = ${formatDecimal(commission.discountAmountRub)} ₽. ` +
+      `Базовая комиссия уменьшается с ${formatRate(commission.baseRate)} до ${formatRate(commission.effectiveRate)}.${condition}${effectiveNote}`
+  };
+}
+
+function formatPercentagePoints(value: number): string {
+  const percent = value * 100;
+  return `${Number.isInteger(percent) ? percent : money(percent)} п.п.`;
+}
+
+export function labelForWbFastHandoverType(type: CalculatorSettings["wbFastHandoverType"]): string {
+  if (type === "under_13") return "до 13 часов";
+  if (type === "from_13_to_42") return "13-42 часа";
+  return "42-48 часов (без скидки и штрафа)";
+}
+
+export function labelForOzonFastHandoverType(type: CalculatorSettings["ozonFastHandoverType"]): string {
+  if (type === "under_12") return "до 12 часов";
+  if (type === "from_12_to_24") return "12-24 часа";
+  return "24-36 часов (без скидки и штрафа)";
 }
 
 function futureCommissionTariffNote(commission: CommissionCost): string {

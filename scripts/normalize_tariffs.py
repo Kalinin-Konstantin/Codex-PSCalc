@@ -17,8 +17,8 @@ from docx import Document
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "src" / "data" / "generated"
 
-WB_FILE = ROOT / "KVV_Wildberries_комиссии_с_07.07.26.xlsx"
-OZON_FILE = ROOT / "Таблица_категорий_для_расчёта_вознаграждения_28082026-2_1784189410.xlsx"
+WB_FILE = ROOT / "commission-3.xlsx"
+OZON_FILE = ROOT / "Таблица_категорий_для_расчёта_вознаграждения_28082026-3_1787574038.xlsx"
 OZON_COMMISSION_EFFECTIVE_FROM = "2026-08-28"
 WAREHOUSE_FILE = ROOT / "Складские операции.docx"
 MIDDLE_MILE_FILE = ROOT / "Средняя миля .docx"
@@ -50,12 +50,13 @@ def parse_percent(value: Any) -> float | None:
     if value is None:
         return None
     if isinstance(value, (int, float)):
-        return float(value) / 100 if value > 1 else float(value)
+        parsed = float(value) / 100 if value > 1 else float(value)
+        return round(parsed, 6)
     text = clean_text(value).replace("%", "").replace(",", ".")
     if not text or not re.search(r"\d", text):
         return None
     number = float(re.search(r"-?\d+(?:\.\d+)?", text).group(0))
-    return number / 100 if number > 1 else number
+    return round(number / 100 if number > 1 else number, 6)
 
 
 def parse_liter_range(value: Any) -> dict[str, float | None] | None:
@@ -97,14 +98,21 @@ def normalize_wb() -> dict[str, Any]:
         "subject": ["Предмет", "Название предмета"],
         "fbo": ["Склад WB, %", "Склад WB (FBW), %"],
         "fbs": ["Склад продавца - везу на склад WB, %", "Маркетплейс (FBS), %"],
-        "dbs": ["Склад продавца - везу самостоятельно до клиента, %", "Витрина (DBS) / Курьер WB (DBW) / Доставка в ПВЗ (DBS в ПВЗ), %"],
+        "dbs": [
+            "Склад продавца - везу самостоятельно до клиента, %",
+            "Витрина (DBS) / Курьер WB (DBW) / Доставка в ПВЗ (DBS в ПВЗ), %",
+            "Витрина (DBS)/Деливери WB (DBW), %",
+        ],
         "dbsExpressIgnored": ["Склад продавца - везу самостоятельно до клиента экспресс, %", "Витрина экспресс (EDBS), %"],
         "pickupIgnored": ["Склад продавца - самовывоз", "Самовывоз из магазина продавца (C&C), %"],
     }
     entries: list[dict[str, Any]] = []
-    wb = openpyxl.load_workbook(WB_FILE, read_only=True, data_only=True)
+    # Some WB exports incorrectly declare the worksheet dimension as A1 even
+    # though the sheet contains thousands of rows. Normal mode reads the actual
+    # cells instead of trusting that dimension metadata.
+    wb = openpyxl.load_workbook(WB_FILE, read_only=False, data_only=True)
     ws = wb.active
-    header = [clean_text(value) for value in next(ws.iter_rows(min_row=1, max_row=1, values_only=True))]
+    header = [clean_text(value).replace("\u200b", "") for value in next(ws.iter_rows(min_row=1, max_row=1, values_only=True))]
 
     def column_index(key: str) -> int:
         for alias in column_aliases[key]:
@@ -710,6 +718,10 @@ def write_json(filename: str, data: dict[str, Any]) -> None:
 
 
 def main() -> None:
+    if "--only-commissions" in sys.argv:
+        write_json("wildberries-commissions.json", normalize_wb())
+        write_json("ozon-commissions.json", normalize_ozon())
+        return
     if "--only-ozon-logistics" in sys.argv:
         path = OUT / "logistics-assumptions.json"
         data = json.loads(path.read_text(encoding="utf-8"))

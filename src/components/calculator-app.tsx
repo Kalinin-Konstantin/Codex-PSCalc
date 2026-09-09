@@ -33,18 +33,25 @@ const resultColumns = [
 
 const cityCollator = new Intl.Collator("ru");
 const fastHandoverRules = [
-  ["WB", "FBS МГТ/КГТ+", "до 13 часов", "-1,5 п.п. к комиссии"],
-  ["WB", "FBS МГТ/КГТ+", "13-18 часов", "базовая комиссия"],
-  ["WB", "FBS СГТ", "любое время", "без изменений"],
-  ["Ozon", "FBS, СЦ/курьер", "до 12 часов", "скидка 3%"],
-  ["Ozon", "FBS, СЦ/курьер", "12-24 часа", "скидка 2%"],
-  ["Ozon", "FBS, ПВЗ/ППЗ", "до рекомендованного слота", "скидка 2%"]
+  ["WB", "FBS, кроме СГТ", "до 13 часов", "-5 п.п. к комиссии"],
+  ["WB", "FBS, кроме СГТ", "13-42 часа", "-3,5 п.п. к комиссии"],
+  ["WB", "FBS, кроме СГТ", "42-48 часов", "без скидки и штрафа"],
+  ["WB", "FBS СГТ", "отдельные условия", "скидка не применяется"],
+  ["Ozon", "FBS", "до 12 часов", "-3 п.п. к тарифу за продажу"],
+  ["Ozon", "FBS", "12-24 часа", "-2 п.п. к тарифу за продажу"],
+  ["Ozon", "FBS", "24-36 часов", "без скидки и штрафа"]
+] as const;
+
+const wbFastHandoverOptions = [
+  ["under_13", "WB FBS: до 13 часов (-5 п.п.)"],
+  ["from_13_to_42", "WB FBS: 13-42 часа (-3,5 п.п.)"],
+  ["from_42_to_48", "WB FBS: 42-48 часов (без скидки и штрафа)"]
 ] as const;
 
 const ozonFastHandoverOptions = [
-  ["sc_courier_under_12", "Ozon FBS, СЦ/курьер: до 12 часов"],
-  ["sc_courier_12_24", "Ozon FBS, СЦ/курьер: 12-24 часа"],
-  ["pvz_ppz_recommended_slot", "Ozon FBS, ПВЗ/ППЗ: до рекомендованного слота"]
+  ["under_12", "Ozon FBS: до 12 часов (-3 п.п.)"],
+  ["from_12_to_24", "Ozon FBS: 12-24 часа (-2 п.п.)"],
+  ["from_24_to_36", "Ozon FBS: 24-36 часов (без скидки и штрафа)"]
 ] as const;
 
 const operationDescriptions = {
@@ -464,6 +471,25 @@ export function CalculatorApp({ tariffs, lookups, workspace }: CalculatorAppProp
                 </div>
               </div>
             </div>
+            <label>
+              <span>Условие WB FBS</span>
+              <select
+                disabled={!settings.fastHandover}
+                value={settings.wbFastHandoverType}
+                onChange={(event) =>
+                  setSettings({
+                    ...settings,
+                    wbFastHandoverType: event.target.value as CalculatorSettings["wbFastHandoverType"]
+                  })
+                }
+              >
+                {wbFastHandoverOptions.map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
             <label>
               <span>Условие Ozon FBS</span>
               <select
