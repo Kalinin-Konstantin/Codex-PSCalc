@@ -52,6 +52,21 @@ async function fetchJson(url, token) {
   return response.json();
 }
 
+async function fetchAcceptanceJson(token) {
+  const url = "https://common-api.wildberries.ru/api/tariffs/v1/acceptance/coefficients";
+  const response = await fetch(url, {
+    headers: {
+      Authorization: `Bearer ${token}`
+    }
+  });
+  if (response.status === 404) return null;
+  if (!response.ok) {
+    const body = await response.text();
+    throw new Error(`WB API ${response.status} for ${url}: ${body.slice(0, 500)}`);
+  }
+  return response.json();
+}
+
 async function loadApiJson(cacheName, url, token) {
   if (CACHE_DIR) {
     try {
@@ -61,6 +76,17 @@ async function loadApiJson(cacheName, url, token) {
     }
   }
   return fetchJson(url, token);
+}
+
+async function loadAcceptanceJson(token) {
+  if (CACHE_DIR) {
+    try {
+      return JSON.parse(await readFile(`${CACHE_DIR}/wb_acceptance_${date}.json`, "utf8"));
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+  return fetchAcceptanceJson(token);
 }
 
 function byWarehouse(rows) {
@@ -130,12 +156,16 @@ function pickAcceptance(rows, warehouseName, boxTypeID) {
 }
 
 const token = await readToken();
-const [boxResponse, palletResponse, acceptanceRows, logistics] = await Promise.all([
+const [boxResponse, palletResponse, acceptanceResponse, logistics] = await Promise.all([
   loadApiJson("wb_box", `https://common-api.wildberries.ru/api/v1/tariffs/box?date=${date}`, token),
   loadApiJson("wb_pallet", `https://common-api.wildberries.ru/api/v1/tariffs/pallet?date=${date}`, token),
-  loadApiJson("wb_acceptance", "https://common-api.wildberries.ru/api/tariffs/v1/acceptance/coefficients", token),
+  loadAcceptanceJson(token),
   readJson("src/data/generated/logistics-assumptions.json")
 ]);
+const acceptanceRows = Array.isArray(acceptanceResponse) ? acceptanceResponse : [];
+const fallbackWarehouses = new Map(
+  (logistics.wildberriesLogistics?.warehouses ?? []).map((warehouse) => [warehouse.name, warehouse])
+);
 
 const boxRows = boxResponse.response?.data?.warehouseList ?? [];
 const palletRows = palletResponse.response?.data?.warehouseList ?? [];
@@ -144,11 +174,16 @@ const palletMap = byWarehouse(palletRows);
 const warehouseNames = Array.from(new Set([...boxMap.keys(), ...palletMap.keys()]))
   .filter(isSupportedWarehouseName)
   .sort((a, b) => a.localeCompare(b, "ru"));
+if (warehouseNames.length === 0) {
+  throw new Error("WB API returned no supported warehouses; tariff snapshot was not written");
+}
 
 logistics.wildberriesLogistics = {
   source: "WB API: /api/v1/tariffs/box, /api/v1/tariffs/pallet, /api/tariffs/v1/acceptance/coefficients",
   commissionSource: "commission-3.xlsx; WB API kgvpPickup is not mapped to FBO",
-  status: "official WB API import",
+  status: acceptanceResponse === null
+    ? "official WB API import; acceptance tariffs preserved from the last available snapshot"
+    : "official WB API import",
   calculationDate: date,
   importedAt: new Date().toISOString(),
   dtTillMax: boxResponse.response?.data?.dtTillMax ?? palletResponse.response?.data?.dtTillMax ?? null,
@@ -178,6 +213,7 @@ logistics.wildberriesLogistics = {
   warehouses: warehouseNames.map((name) => {
     const box = normalizeBox(boxMap.get(name));
     const pallet = normalizePallet(palletMap.get(name));
+    const fallbackAcceptance = fallbackWarehouses.get(name)?.acceptance;
     return {
       name,
       geoName: box?.geoName ?? "",
@@ -186,9 +222,9 @@ logistics.wildberriesLogistics = {
       box,
       pallet,
       acceptance: {
-        box: normalizeAcceptance(pickAcceptance(acceptanceRows, name, BOX_TYPE_IDS.box)),
-        pallet: normalizeAcceptance(pickAcceptance(acceptanceRows, name, BOX_TYPE_IDS.pallet)),
-        supersafe: normalizeAcceptance(pickAcceptance(acceptanceRows, name, BOX_TYPE_IDS.supersafe))
+        box: normalizeAcceptance(pickAcceptance(acceptanceRows, name, BOX_TYPE_IDS.box)) ?? fallbackAcceptance?.box ?? null,
+        pallet: normalizeAcceptance(pickAcceptance(acceptanceRows, name, BOX_TYPE_IDS.pallet)) ?? fallbackAcceptance?.pallet ?? null,
+        supersafe: normalizeAcceptance(pickAcceptance(acceptanceRows, name, BOX_TYPE_IDS.supersafe)) ?? fallbackAcceptance?.supersafe ?? null
       }
     };
   })

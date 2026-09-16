@@ -1,5 +1,5 @@
-import { tariffData } from "./tariffs";
-import type { LogisticsAssumptions } from "./types";
+import logisticsAssumptions from "../data/generated/logistics-assumptions.json" with { type: "json" };
+import type { LogisticsAssumptions } from "./types.ts";
 
 const BOX_TYPE_IDS = {
   box: 2,
@@ -8,6 +8,7 @@ const BOX_TYPE_IDS = {
 };
 
 type WbApiRow = Record<string, unknown>;
+const bundledSnapshot = logisticsAssumptions.wildberriesLogistics as LogisticsAssumptions["wildberriesLogistics"];
 
 export function currentMoscowDate() {
   return new Intl.DateTimeFormat("sv-SE", {
@@ -21,19 +22,22 @@ export function currentMoscowDate() {
 export async function fetchWildberriesLogisticsSnapshot(options: {
   date?: string;
   token: string;
+  fallbackSnapshot?: LogisticsAssumptions["wildberriesLogistics"];
 }): Promise<LogisticsAssumptions["wildberriesLogistics"]> {
   const date = options.date || currentMoscowDate();
-  const [boxResponse, palletResponse, acceptanceRows] = await Promise.all([
+  const [boxResponse, palletResponse, acceptanceResponse] = await Promise.all([
     fetchWbJson(`https://common-api.wildberries.ru/api/v1/tariffs/box?date=${date}`, options.token),
     fetchWbJson(`https://common-api.wildberries.ru/api/v1/tariffs/pallet?date=${date}`, options.token),
-    fetchWbJson("https://common-api.wildberries.ru/api/tariffs/v1/acceptance/coefficients", options.token)
+    fetchWbAcceptanceJson(options.token)
   ]);
 
   return buildWildberriesLogisticsSnapshot({
     date,
     boxResponse,
     palletResponse,
-    acceptanceRows: Array.isArray(acceptanceRows) ? acceptanceRows.filter(isRow) : []
+    acceptanceRows: Array.isArray(acceptanceResponse) ? acceptanceResponse.filter(isRow) : [],
+    acceptanceUnavailable: acceptanceResponse === null,
+    fallbackSnapshot: options.fallbackSnapshot ?? bundledSnapshot
   });
 }
 
@@ -42,6 +46,8 @@ export function buildWildberriesLogisticsSnapshot(options: {
   boxResponse: unknown;
   palletResponse: unknown;
   acceptanceRows: WbApiRow[];
+  acceptanceUnavailable?: boolean;
+  fallbackSnapshot?: LogisticsAssumptions["wildberriesLogistics"];
 }): LogisticsAssumptions["wildberriesLogistics"] {
   const boxRows = responseWarehouseList(options.boxResponse);
   const palletRows = responseWarehouseList(options.palletResponse);
@@ -50,11 +56,19 @@ export function buildWildberriesLogisticsSnapshot(options: {
   const warehouseNames = Array.from(new Set([...boxMap.keys(), ...palletMap.keys()]))
     .filter(isSupportedWarehouseName)
     .sort((a, b) => a.localeCompare(b, "ru"));
+  if (warehouseNames.length === 0) {
+    throw new Error("WB API returned no supported warehouses; tariff snapshot was not saved");
+  }
+  const fallbackWarehouses = new Map(
+    (options.fallbackSnapshot?.warehouses ?? []).map((warehouse) => [warehouse.name, warehouse])
+  );
 
   return {
     source: "WB API: /api/v1/tariffs/box, /api/v1/tariffs/pallet, /api/tariffs/v1/acceptance/coefficients",
     commissionSource: "commission-3.xlsx; WB API kgvpPickup is not mapped to FBO",
-    status: "official WB API import",
+    status: options.acceptanceUnavailable
+      ? "official WB API import; acceptance tariffs preserved from the last available snapshot"
+      : "official WB API import",
     calculationDate: options.date,
     importedAt: new Date().toISOString(),
     dtTillMax: responseDataValue(options.boxResponse, "dtTillMax") ?? responseDataValue(options.palletResponse, "dtTillMax"),
@@ -72,10 +86,11 @@ export function buildWildberriesLogisticsSnapshot(options: {
     extraLiterRub: 14,
     storagePalletDayRub: 23,
     defaultKtr: 1,
-    calculationRules: tariffData.logistics.wildberriesLogistics.calculationRules,
+    calculationRules: bundledSnapshot.calculationRules,
     warehouses: warehouseNames.map((name) => {
       const box = normalizeBox(boxMap.get(name));
       const pallet = normalizePallet(palletMap.get(name));
+      const fallbackAcceptance = fallbackWarehouses.get(name)?.acceptance;
 
       return {
         name,
@@ -85,13 +100,39 @@ export function buildWildberriesLogisticsSnapshot(options: {
         box,
         pallet,
         acceptance: {
-          box: normalizeAcceptance(pickAcceptance(options.acceptanceRows, name, BOX_TYPE_IDS.box, options.date)),
-          pallet: normalizeAcceptance(pickAcceptance(options.acceptanceRows, name, BOX_TYPE_IDS.pallet, options.date)),
-          supersafe: normalizeAcceptance(pickAcceptance(options.acceptanceRows, name, BOX_TYPE_IDS.supersafe, options.date))
+          box:
+            normalizeAcceptance(pickAcceptance(options.acceptanceRows, name, BOX_TYPE_IDS.box, options.date)) ??
+            fallbackAcceptance?.box ??
+            null,
+          pallet:
+            normalizeAcceptance(pickAcceptance(options.acceptanceRows, name, BOX_TYPE_IDS.pallet, options.date)) ??
+            fallbackAcceptance?.pallet ??
+            null,
+          supersafe:
+            normalizeAcceptance(pickAcceptance(options.acceptanceRows, name, BOX_TYPE_IDS.supersafe, options.date)) ??
+            fallbackAcceptance?.supersafe ??
+            null
         }
       };
     })
   };
+}
+
+async function fetchWbAcceptanceJson(token: string): Promise<unknown | null> {
+  const url = "https://common-api.wildberries.ru/api/tariffs/v1/acceptance/coefficients";
+  const response = await fetch(url, {
+    headers: {
+      Authorization: `Bearer ${token}`
+    }
+  });
+
+  if (response.status === 404) return null;
+  if (!response.ok) {
+    const body = await response.text();
+    throw new Error(`WB API ${response.status} for ${url}: ${body.slice(0, 500)}`);
+  }
+
+  return response.json();
 }
 
 async function fetchWbJson(url: string, token: string): Promise<unknown> {

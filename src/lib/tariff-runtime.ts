@@ -32,7 +32,7 @@ export async function loadRuntimeTariffData(supabase: SupabaseReader): Promise<T
   };
 }
 
-function isWildberriesLogisticsSnapshot(value: unknown): value is LogisticsAssumptions["wildberriesLogistics"] {
+export function isWildberriesLogisticsSnapshot(value: unknown): value is LogisticsAssumptions["wildberriesLogistics"] {
   if (!value || typeof value !== "object") return false;
   const snapshot = value as Partial<LogisticsAssumptions["wildberriesLogistics"]>;
 
