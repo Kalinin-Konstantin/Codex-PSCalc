@@ -177,6 +177,13 @@ const warehouseNames = Array.from(new Set([...boxMap.keys(), ...palletMap.keys()
 if (warehouseNames.length === 0) {
   throw new Error("WB API returned no supported warehouses; tariff snapshot was not written");
 }
+const previousNames = new Set((logistics.wildberriesLogistics?.warehouses ?? []).map((warehouse) => warehouse.name));
+if (previousNames.size >= 20) {
+  const overlap = warehouseNames.filter((name) => previousNames.has(name)).length;
+  if (overlap < previousNames.size * 0.8) {
+    throw new Error(`WB API returned an incomplete warehouse list (${overlap}/${previousNames.size} known warehouses); tariff snapshot was not written`);
+  }
+}
 
 logistics.wildberriesLogistics = {
   source: "WB API: /api/v1/tariffs/box, /api/v1/tariffs/pallet, /api/tariffs/v1/acceptance/coefficients",

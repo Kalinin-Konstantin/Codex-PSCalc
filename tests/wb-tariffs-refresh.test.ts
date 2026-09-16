@@ -82,3 +82,19 @@ test("WB refresh rejects an empty tariff response", () => {
     /no supported warehouses/
   );
 });
+
+test("WB refresh rejects a partial warehouse list before replacing the last snapshot", () => {
+  const fallbackSnapshot = {
+    warehouses: Array.from({ length: 25 }, (_, index) => ({ name: `Склад ${index}` }))
+  } as LogisticsAssumptions["wildberriesLogistics"];
+  assert.throws(
+    () => buildWildberriesLogisticsSnapshot({
+      date: "2026-09-16",
+      boxResponse: { response: { data: { warehouseList: [{ warehouseName: "Склад 0" }] } } },
+      palletResponse: { response: { data: { warehouseList: [] } } },
+      acceptanceRows: [],
+      fallbackSnapshot
+    }),
+    /incomplete warehouse list \(1\/25 known warehouses\)/
+  );
+});

@@ -59,6 +59,13 @@ export function buildWildberriesLogisticsSnapshot(options: {
   if (warehouseNames.length === 0) {
     throw new Error("WB API returned no supported warehouses; tariff snapshot was not saved");
   }
+  const previousNames = new Set((options.fallbackSnapshot?.warehouses ?? []).map((warehouse) => warehouse.name));
+  if (previousNames.size >= 20) {
+    const overlap = warehouseNames.filter((name) => previousNames.has(name)).length;
+    if (overlap < previousNames.size * 0.8) {
+      throw new Error(`WB API returned an incomplete warehouse list (${overlap}/${previousNames.size} known warehouses); tariff snapshot was not saved`);
+    }
+  }
   const fallbackWarehouses = new Map(
     (options.fallbackSnapshot?.warehouses ?? []).map((warehouse) => [warehouse.name, warehouse])
   );
